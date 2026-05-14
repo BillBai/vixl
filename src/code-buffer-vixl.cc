@@ -174,9 +174,26 @@ void CodeBuffer::Grow(size_t new_capacity) {
   buffer_ = static_cast<byte*>(realloc(buffer_, new_capacity));
   VIXL_CHECK(buffer_ != NULL);
 #elif defined(VIXL_CODE_BUFFER_MMAP)
+#ifdef __linux__
+  // Linux's mremap can grow the mapping in-place (or at least without an
+  // explicit copy on our side).
   buffer_ = static_cast<byte*>(
       mremap(buffer_, capacity_, new_capacity, MREMAP_MAYMOVE));
   VIXL_CHECK(buffer_ != MAP_FAILED);
+#else
+  // Portable fallback (macOS, BSD, ...): allocate a new mapping, copy the
+  // current contents over and release the old mapping.
+  byte* new_buffer = static_cast<byte*>(mmap(NULL,
+                                             new_capacity,
+                                             PROT_READ | PROT_WRITE,
+                                             MAP_PRIVATE | MAP_ANONYMOUS,
+                                             -1,
+                                             0));
+  VIXL_CHECK(new_buffer != MAP_FAILED);
+  memcpy(new_buffer, buffer_, capacity_);
+  munmap(buffer_, capacity_);
+  buffer_ = new_buffer;
+#endif
 #else
 #error Unknown code buffer allocator.
 #endif

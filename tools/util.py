@@ -24,7 +24,6 @@
 # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-from distutils.version import LooseVersion
 import config
 import fnmatch
 import glob
@@ -34,6 +33,51 @@ import re
 import shlex
 import subprocess
 import sys
+
+# `distutils` was removed in Python 3.12. Use it when available (older
+# Pythons), otherwise fall back to a minimal `LooseVersion` replacement that
+# supports the comparison operators used below. Versions are parsed into
+# tuples of integers and strings, mirroring the original `LooseVersion`
+# behaviour closely enough for our uses, e.g. comparing "11.0" with "4.0".
+try:
+  from distutils.version import LooseVersion
+except ImportError:
+  class LooseVersion(object):
+    def __init__(self, vstring):
+      self.vstring = vstring
+      components = []
+      for part in re.split(r'(\d+|[a-zA-Z]+|\.)', vstring):
+        if not part or part == '.':
+          continue
+        try:
+          components.append(int(part))
+        except ValueError:
+          components.append(part)
+      self.version = components
+
+    def _cmp_key(self):
+      # Convert all components to (type_rank, value) tuples so that ints and
+      # strings can be compared without raising TypeError on Python 3.
+      return tuple((0, c) if isinstance(c, int) else (1, c)
+                   for c in self.version)
+
+    def __eq__(self, other):
+      return self._cmp_key() == LooseVersion(str(other))._cmp_key()
+
+    def __lt__(self, other):
+      return self._cmp_key() < LooseVersion(str(other))._cmp_key()
+
+    def __le__(self, other):
+      return self._cmp_key() <= LooseVersion(str(other))._cmp_key()
+
+    def __gt__(self, other):
+      return self._cmp_key() > LooseVersion(str(other))._cmp_key()
+
+    def __ge__(self, other):
+      return self._cmp_key() >= LooseVersion(str(other))._cmp_key()
+
+    def __repr__(self):
+      return "LooseVersion('%s')" % self.vstring
 
 
 def ListCCFilesWithoutExt(path):

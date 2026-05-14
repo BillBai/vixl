@@ -176,7 +176,7 @@ def simulator_handler(env):
 # (when running natively), so we use it by default where we can.
 def code_buffer_allocator_handler(env):
   directives = util.GetCompilerDirectives(env)
-  if '__linux__' in directives:
+  if '__linux__' in directives or '__APPLE__' in directives:
     env['code_buffer_allocator'] = 'mmap'
   else:
     env['code_buffer_allocator'] = 'malloc'
@@ -201,7 +201,7 @@ vars_default_handlers = OrderedDict({
     'simulator'        : [ 'on if the target architectures include AArch64 but '
                            'the host is not AArch64, else off',
                            simulator_handler, simulator_validator ],
-    'code_buffer_allocator' : [ 'mmap with __linux__, malloc otherwise',
+    'code_buffer_allocator' : [ 'mmap with __linux__ or __APPLE__, malloc otherwise',
                                 code_buffer_allocator_handler, default_validator ]
     })
 
@@ -235,13 +235,22 @@ def AliasedListVariable(name, help, default_value, allowed_values, aliasing):
          (help, ', '.join(allowed_values))
 
   def validator(name, value, env):
-    # Here list has been converted to space separated strings.
-    if value == '': return  # auto
-    for v in value.split():
+    # Older SCons passes a space-separated string here; newer SCons (4.x)
+    # passes the already-converted list.
+    if isinstance(value, (list, tuple)):
+      items = list(value)
+    elif value == '':
+      return  # auto
+    else:
+      items = value.split()
+    for v in items:
       if v not in allowed_values:
         raise UserError('Invalid value for %s: %s' % (name, value))
 
   def converter(value):
+    if isinstance(value, (list, tuple)):
+      # Already converted (e.g. when re-validated by newer SCons).
+      return SortListVariable(value)
     if value == 'auto': return []
     if value == 'all':
       translated = [aliasing[v] for v in allowed_values]
@@ -452,11 +461,13 @@ def PrepareVariantDir(location, build_dir):
 
 def VIXLLibraryTarget(env):
   build_dir = TargetBuildDir(env)
-  # Create a link to the latest build directory.
-  # Use `-r` to avoid failure when `latest` exists and is a directory.
+  # Create a (relative) symlink to the latest build directory. macOS's `ln`
+  # does not support GNU's `-r`, so compute the relative path in Python.
   subprocess.check_call(["rm", "-rf", config.dir_build_latest])
   util.ensure_dir(build_dir)
-  subprocess.check_call(["ln", "-r", "-s", build_dir, config.dir_build_latest])
+  rel_build_dir = os.path.relpath(
+      build_dir, os.path.dirname(config.dir_build_latest))
+  subprocess.check_call(["ln", "-s", rel_build_dir, config.dir_build_latest])
   # Source files are in `src` and in `src/aarch64/`.
   variant_dir_vixl = PrepareVariantDir(join('src'), build_dir)
   sources = [Glob(join(variant_dir_vixl, '*.cc'))]
